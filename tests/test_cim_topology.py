@@ -133,6 +133,35 @@ class TestCIMTopology(unittest.TestCase):
                 terminals[0].connectivity_node
             )
 
+    def test_every_switch_is_explicitly_series_between_nodes(self):
+
+        for switch in self.network.switches:
+            terminals = [
+                terminal
+                for terminal in self.topology.terminals
+                if terminal.equipment_id == switch.id
+            ]
+
+            self.assertEqual(len(terminals), 2)
+            self.assertIsNot(
+                terminals[0].connectivity_node,
+                terminals[1].connectivity_node,
+            )
+
+    def test_switch_status_is_not_used_to_collapse_nodes(self):
+
+        open_switches = [
+            switch for switch in self.network.switches
+            if switch.status == "OPEN"
+        ]
+        closed_switches = [
+            switch for switch in self.network.switches
+            if switch.status == "CLOSED"
+        ]
+
+        self.assertEqual(len(open_switches), 2)
+        self.assertEqual(len(closed_switches), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

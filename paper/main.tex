@@ -1,0 +1,235 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{geometry}
+\geometry{margin=1in}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+
+\title{Modeling Synthetic Power Distribution Networks as Graphs:\\
+\large A Neo4j-Based Approach with a CIM-Oriented Connectivity Layer}
+\author{Aqib Iliyasu Abdullahi}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Real electrical distribution-network datasets are difficult to obtain, limiting controlled and reproducible research on power-system connectivity and graph-based analysis. This paper presents VoltMap, an open-source framework that generates synthetic electrical distribution networks and stores them as Neo4j graphs. VoltMap creates substations, feeders, line segments, poles, switches, distribution transformers, and customers under configurable constraints. A CIM-inspired connectivity layer (Equipment $\cdot$ Terminal $\cdot$ ConnectivityNode $\cdot$ Terminal $\cdot$ Equipment) separates the electrical topology from the generated engineering model. A derived component graph (Equipment $\cdot$ \texttt{ELECTRICALLY\_CONNECTED} $\cdot$ Equipment) provides a simpler representation for human inspection and traversal. Generation, validation, mapping, topology construction, export, and evaluation use a fixed random seed. The study examines eight feeders, compares relationship counts in the CIM-oriented and component representations, and tests OPEN-switch behavior. Against the structural \texttt{SUPPLIES} relationship, transformer and customer counts agree across the representations. The measured topology contains 416 CIM relationships and 96 direct component line-pair edges for 104 shared pairs. These results are limited to structural connectivity and do not establish power-flow correctness or query-performance gains.
+\end{abstract}
+
+\noindent\textbf{Keywords:} synthetic distribution networks, graph database, Neo4j, Common Information Model (CIM), electrical connectivity, reproducibility
+
+\section{Introduction}
+
+Real distribution-network datasets are difficult to obtain because they contain sensitive operational information. Synthetic networks give researchers controlled data for testing connectivity methods. Hierarchical representations require several joins or object traversals for questions such as which equipment is downstream of a feeder or which transformer supplies a customer. Graph databases represent these objects and relationships directly.
+
+The IEC Common Information Model (CIM) represents electrical connectivity through Terminals and ConnectivityNodes instead of relying only on direct equipment links. This representation is standards oriented but can be difficult to inspect as a flat graph.
+
+We make the following contributions:
+
+This study has five main contributions:
+
+\begin{enumerate}
+    \item A seeded generator for synthetic distribution networks with configurable voltage levels, feeder structure, asset placement, and customer loads.
+    \item A CIM-oriented layer that represents equipment, terminals, connectivity nodes, and structural relationships separately from the engineering model.
+    \item A Neo4j implementation that exports the equipment and topology layers through Cypher.
+    \item A component-level \texttt{ELECTRICALLY\_CONNECTED} projection for visualizing line, switch, transformer, and customer relationships.
+    \item In-memory and Cypher-compatible evaluations of feeder inventory, shared line pairs, transformer customer counts, and OPEN-switch behavior.
+\end{enumerate}
+
+The main argument is limited: a documented synthetic model and explicit connectivity layer can support reproducible studies of topology queries without claiming a full CIM implementation or power-flow capability.
+
+\section{Related Work}
+
+Public test feeders and synthetic circuit data are used because real distribution records are often unavailable for research. The IEEE distribution test feeder working group publishes benchmark systems for distribution studies \cite{ieee_test_feeders}. Kersting's radial distribution test feeders are a commonly used basis for voltage and feeder modeling \cite{kersting1991,kersting2001}. OpenDSS provides a simulation environment for reusable circuit data \cite{opendss}. VoltMap addresses a narrower problem: it creates a graph-native synthetic model and evaluates its topology representation, without attempting power-flow or protection simulation.
+
+Graph databases store entities and relationships directly, which can reduce the joins needed for network traversal \cite{angles}. Property graphs attach labels and properties to nodes and edges, and Cypher supports pattern queries over these structures \cite{property_graphs,cypher}. Work on power-system graphs has covered topology tracing, cyber-physical models, cascading-failure analysis, and query acceleration \cite{cpsgraph,riskgraph,powergraphdb,graphpartition}. VoltMap uses Neo4j and a CIM-oriented subset of equipment, terminals, and connectivity nodes \cite{iec61970,iec61968,neo4j}. The implementation does not claim full CIM compliance.
+
+CIM publications commonly distinguish physical equipment from the electrical-potential nodes used to describe connectivity \cite{cimbook}. VoltMap follows that modeling principle only at the subset level required for its study: Substation, Feeder, ACLineSegment, Switch, PowerTransformer, EnergyConsumer, Terminal, and ConnectivityNode. It does not implement the complete CIM object model, measurement hierarchies, control assets, protection, or state-estimation data.
+
+\section{System Design}
+
+\subsection{Engineering Model (VoltMap)}
+
+VoltMap maintains a hierarchical engineering model separate from CIM:
+
+\begin{equation*}
+\text{Substation} \cdot \text{Feeder} \cdot \text{LineSegment} \cdot \text{Pole} \cdot \{\text{Switch, Transformer}\} \cdot \text{Customer}
+\end{equation*}
+
+This structure separates generation and validation from the topology representation. Assets use the same configurable voltage, feeder, placement, and customer rules described above.
+
+\subsection{CIM-Oriented Topology Layer}
+
+A CIM-oriented topology is built from the generated network without changing the engineering model. The builder assigns Terminals to conducting equipment, then groups Terminals with the same electrical potential under ConnectivityNodes.
+
+\begin{equation*}
+\text{Equipment} \cdot \text{Terminal} \cdot \text{ConnectivityNode} \cdot \text{Terminal} \cdot \text{Equipment}
+\end{equation*}
+
+A switch is modeled explicitly as series sectionalizing equipment. The two switch terminals are assigned to distinct upstream and downstream ConnectivityNodes, and the \texttt{status} property records whether the device conducts. Closed switches enable traversal across their terminals; open switches retain the terminal separation and do not conduct. This construction avoids node collapse and makes the representation suitable for direct inspection in both the CIM-oriented topology and the derived graph.
+
+\subsection{Component-Level Visualization Graph}
+
+The CIM representation is technically useful but visually cumbersome. A derived relationship \texttt{ELECTRICALLY\_CONNECTED} links equipment directly when they share a connectivity node:
+
+\begin{equation*}
+\text{Equipment} \cdot \texttt{ELECTRICALLY\_CONNECTED} \cdot \text{Equipment}
+\end{equation*}
+
+This projection does not replace the CIM topology. It is intended for visualization and traversal. OPEN switches do not bridge their adjacent line sections in this graph, so no conducting component edge is exported through an open switch.
+
+\subsection{Neo4j Export}
+
+The complete CIM dataset, including equipment, terminals, connectivity nodes, and relationships, is exported to Cypher for loading into Neo4j or AuraDB. Supported node labels are Substation, Feeder, ACLineSegment, Pole, Switch, PowerTransformer, EnergyConsumer, Terminal, and ConnectivityNode. Supported relationship types are FEEDS, CONTAINS, HAS\_POLE, MOUNTED\_ON, SUPPLIES, HAS\_TERMINAL, CONNECTED\_TO, and ELECTRICALLY\_CONNECTED.
+
+\section{Implementation}
+
+The pipeline consists of:
+
+\begin{enumerate}
+    \item \texttt{generator/topology.py}: synthetic network generator.
+    \item \texttt{generator/validator.py}: network validation (voltage, feeder structure, consistency).
+    \item \texttt{generator/statistics.py}: network statistics.
+    \item \texttt{generator/cim/mapping.py}: VoltMap $\cdot$ CIM label mapping.
+    \item \texttt{generator/cim/topology.py}: CIM Terminal/ConnectivityNode topology builder.
+    \item \texttt{generator/cim/exporter.py}: Neo4j Cypher exporter including the \texttt{ELECTRICALLY\_CONNECTED} projection.
+\end{enumerate}
+
+All stages are deterministic from a fixed random seed (\texttt{random\_seed=42}), ensuring reproducibility. The generator resets asset-ID counters and network containers before each run. A seeded random-number generator controls line lengths, customer counts, customer classes, and customer loads.
+
+After generation, the standard validator checks network structure and the CIM validator checks mapping completeness. The CIM topology builder creates ConnectivityNodes and Terminals without changing the engineering-model objects. Each line segment receives two terminals, each switch receives two terminals, each transformer receives primary and secondary terminals, and each customer receives one terminal. The exporter writes equipment, topology objects, structural relationships, and the visualization projection. Automated evaluation is therefore repeatable from the same seed and final code rather than being a manually transcribed set of example values.
+
+\section{Evaluation}
+
+\subsection{Experimental Setup}
+
+Eight synthetic feeders were generated across two substations (120 line segments, 120 poles, 8 switches, 24 transformers, 576 customers). Every third switch (\texttt{SW003}, \texttt{SW006}) was configured \texttt{OPEN} to model sectionalized feeders. The dataset was exported to Cypher and loaded into Neo4j/AuraDB.
+
+\subsection{Multi-Feeder Analysis}
+
+Table~\ref{tab:feeder} summarizes per-feeder asset counts. Each feeder contains 15 line segments, 15 poles, 1 switch, 3 transformers, and 56--90 customers, demonstrating controlled and reproducible generation.
+
+\begin{table}[htbp]
+\centering
+\caption{Per-feeder asset counts (CIM labels).}
+\label{tab:feeder}
+\begin{tabular}{lrrrrrr}
+\toprule
+Feeder & Lines & Poles & Switches & Transformers & Customers \\
+\midrule
+F001 & 15 & 15 & 1 & 3 & 61 \\
+F002 & 15 & 15 & 1 & 3 & 56 \\
+F003 & 15 & 15 & 1 & 3 & 71 \\
+F004 & 15 & 15 & 1 & 3 & 83 \\
+F005 & 15 & 15 & 1 & 3 & 78 \\
+F006 & 15 & 15 & 1 & 3 & 63 \\
+F007 & 15 & 15 & 1 & 3 & 90 \\
+F008 & 15 & 15 & 1 & 3 & 74 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/customers_per_feeder.png}
+\caption{Customer allocation across the eight feeders.}
+\label{fig:feeder_customers}
+\end{figure}
+
+\subsection{CIM Topology vs. Component-Level Graph}
+
+We compared CIM line-pair connectivity through Terminal/ConnectivityNode paths (4 relationships per shared line pair) against direct \texttt{ELECTRICALLY\_CONNECTED} edges. A pair is counted when two distinct AC line segments have terminals assigned to the same ConnectivityNode. The unordered pair set was evaluated once per pair. In the corrected final topology, 104 distinct unordered line-pair combinations share one or more connectivity nodes.
+
+The component projection creates line-to-line edges only at nodes containing no switch or transformer. At nodes containing another equipment role, only role-specific edges are exported. Consequently, eight of the 104 shared line pairs do not receive direct line-to-line projection edges; this deliberately reduces mesh-like edges and explains why 96, rather than 104, line-pair edges appear in the component graph.
+
+\begin{table}[htbp]
+\centering
+\caption{Path-length comparison: CIM topology vs. component-level projection.}
+\label{tab:paths}
+\begin{tabular}{lr}
+\toprule
+Metric & Value \\
+\midrule
+Shared line pairs & 104 \\
+Total CIM hops & 416 \\
+Total component-level line-pair hops & 96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/path_hops.png}
+\caption{Total hop counts for the 104 shared line-pair analyses. The component projection reports 96 direct line-pair hops.}
+\label{fig:path_hops}
+\end{figure}
+
+The derived projection reduces the count of direct line-pair traversal hops from 416 to 96, a $76.9\%$ reduction for this measured pair set; this is not a benchmark of query latency.
+
+\subsection{CIM Layer Validation}
+
+We compared the CIM topology against the structural \texttt{SUPPLIES} relationship (Transformer $\cdot$ Customer). Customer counts per transformer derived from the CIM Terminal/ConnectivityNode topology matched the direct \texttt{SUPPLIES} counts exactly for all transformers (e.g., TR008: 24 customers, TR018: 19 customers). This provides a structural consistency check for transformer--customer connectivity represented in the CIM-oriented layer; it does not by itself verify all electrical state or power-flow behavior.
+
+\subsection{OPEN Switch Impact}
+
+With two OPEN switches (SW003 on F003, SW006 on F006), the derived component graph contains no \texttt{ELECTRICALLY\_CONNECTED} edge through an open switch, so its adjacent feeder sections are not bridged. Closed switches remain inline as series devices (e.g., LS010 $\cdot$ SW001 $\cdot$ LS011 $\cdot$ TR001 $\cdot$ customers).
+
+\section{Scope and Limitations}
+
+The current scope is topological connectivity analysis only. The following are out of scope and left for future work:
+
+\begin{itemize}
+    \item Load flow / voltage drop / power flow analysis (no impedance or R/X data).
+    \item Protection coordination (no relay or trip-curve models).
+    \item Temporal / dynamic analysis (static network snapshot).
+    \item Comparison with real utility data (no external dataset sourced).
+    \item GIS integration.
+\end{itemize}
+
+All switches are modeled at medium voltage; service lines and secondary networks are abstracted (customers attach to the transformer secondary ConnectivityNode).
+
+\section{Conclusion and Future Work}
+
+VoltMap provides a reproducible approach for generating synthetic electrical distribution networks and representing them as graph structures with a CIM-oriented connectivity layer in Neo4j. The evaluation provides a structural consistency check for transformer--customer connectivity, explains differences between shared CIM pairs and direct projection edges, and confirms that OPEN switches leave no conducting visualization edge through the open device.
+
+Future work includes load-flow integration, protection coordination modeling, temporal analysis, real-utility dataset comparison, and benchmarking on larger synthetic networks.
+
+\section*{Acknowledgments}
+
+This work is part of the VoltMap research project on modeling synthetic power distribution networks as graphs.
+
+\begin{thebibliography}{99}
+\bibitem{iec61970} IEC, \emph{IEC 61970-301:2020, Common Information Model (CIM) Base}. Geneva, Switzerland: IEC, 2020.
+\bibitem{iec61968} IEC, \emph{IEC 61968-11:2023, Distribution System Common Information Model}. Geneva, Switzerland: IEC, 2023.
+\bibitem{cimbook} M. Uslar, M. Specht, C. Dänekas, J. Trefke, and J. González, \emph{The Common Information Model CIM}. Berlin, Germany: Springer, 2012, doi: 10.1007/978-3-642-23580-5.
+\bibitem{kersting1991} W. H. Kersting, ``Radial distribution test feeders,'' \emph{IEEE Trans. Power Systems}, vol. 6, no. 3, pp. 975--985, Aug. 1991.
+\bibitem{kersting2001} W. H. Kersting, ``Radial distribution test feeders,'' \emph{IEEE Trans. Power Systems}, vol. 16, no. 1, pp. 139--146, Feb. 2001, doi: 10.1109/59.993435.
+\bibitem{ieee_test_feeders} IEEE PES Distribution System Analysis Subcommittee, ``Distribution Test Feeders,'' official working-group resources. [Online]. Available: \url{https://cmte.ieee.org/pes-testfeeders/}
+\bibitem{opendss} R. C. Dugan and T. E. McDermott, ``An open source platform for collaborating on smart grid research,'' in \emph{Proc. IEEE PES General Meeting}, Detroit, MI, USA, 2011, pp. 1--7, doi: 10.1109/PES.2011.6039829.
+\bibitem{angles} R. Angles and C. Gutierrez, ``Survey of graph database models,'' \emph{ACM Computing Surveys}, vol. 40, no. 1, pp. 1--39, Feb. 2008, doi: 10.1145/1322432.1322433.
+\bibitem{cypher} N. Francis \emph{et al.}, ``Cypher: An evolving query language for property graphs,'' in \emph{Proc. ACM SIGMOD Int. Conf. Management of Data}, Houston, TX, USA, 2018, pp. 1433--1445, doi: 10.1145/3183713.3190657.
+\bibitem{property_graphs} I. Robinson, J. Webber, and E. Eifrem, \emph{Graph Databases: New Opportunities for Connected Data}, 2nd ed. Sebastopol, CA, USA: O'Reilly Media, 2015.
+\bibitem{needham} M. Needham and A. E. Hodler, \emph{Graph Algorithms: Practical Examples in Apache Spark and Neo4j}. Sebastopol, CA, USA: O'Reilly Media, 2019.
+\bibitem{neo4j} Neo4j, Inc., ``Neo4j Graph Database and Cypher Manual,'' official documentation. [Online]. Available: \url{https://neo4j.com/docs/}
+\bibitem{cotilla} E. Cotilla-Sanchez, P. D. H. Hines, C. Barrows, and S. Blumsack, ``Comparing the topological and electrical structure of the North American electric power infrastructure,'' \emph{IEEE Systems Journal}, vol. 6, no. 4, pp. 616--626, Dec. 2012, doi: 10.1109/JSYST.2012.2183033.
+\bibitem{riskgraph} Y. Zhu, J. Yan, Y. Sun, and H. He, ``Capturing failures in power grids via risk graphs,'' \emph{IEEE Trans. Parallel and Distributed Systems}, vol. 25, no. 11, pp. 3274--3284, Nov. 2014, doi: 10.1109/TPDS.2013.2295814.
+\bibitem{cpsgraph} X. Liu \emph{et al.}, ``Graph database and graph computing for cyber-physical power systems,'' in \emph{Proc. 2018 2nd IEEE Conf. Energy Internet and Energy System Integration}, Beijing, China, 2018, pp. 1--5, doi: 10.1109/EI2.2018.8581924.
+\bibitem{powergraphdb} Y. Wang \emph{et al.}, ``Graph computing and graph database applications in power system online dispatch,'' \emph{IET Conference Proceedings}, vol. 2023, no. 15, pp. 418--421, 2023, doi: 10.1049/icp.2023.2176.
+\bibitem{graphpartition} C. Ren \emph{et al.}, ``Graph partitioning-based query acceleration of power graph database,'' in \emph{Proc. 2022 IEEE 10th Int. Conf. Computer Science and Network Technology}, Dalian, China, 2022, pp. 39--43, doi: 10.1109/ICCSNT56096.2022.9972967.
+\end{thebibliography}
+
+\end{document}

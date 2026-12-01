@@ -79,7 +79,7 @@ class NetworkAnalyzer:
         Returns the total load of all customers downstream of a feeder.
         """
         customers = self.customer_of_feeder(feeder_id)
-        return sum(customer.load_kw for customer in customers)
+        return sum(customer.load_kW for customer in customers)
     
     # Path tracing
     def path_to_customer(self, customer_id):
@@ -90,11 +90,11 @@ class NetworkAnalyzer:
         Example:
 
         Substation
-          -> Feeder
-          -> LineSegment
-          -> Pole
-          -> Transformer
-          -> Customer
+          - Feeder
+          - LineSegment
+          - Pole
+          - Transformer
+          - Customer
         """
 
         customer = None
@@ -157,7 +157,7 @@ class NetworkAnalyzer:
         """
         
         customers = self.customer_of_transformer(transformer_id)
-        total_load = sum(customer.load_kw for customer in customers)
+        total_load = sum(customer.load_kW for customer in customers)
         
         return {
             "transformer_id": transformer_id,
@@ -186,4 +186,3 @@ class NetworkAnalyzer:
                 disconnected.append(customer)
         
         return disconnected
-    

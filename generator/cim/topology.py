@@ -120,11 +120,14 @@ class CIMTopologyBuilder:
         """
         Build the electrical path of one feeder.
 
-        Consecutive line segments share a connectivity node.
+        Consecutive line segments share a connectivity node. A switch is a
+        series (sectionalizing) device: it is inserted between two
+        connectivity nodes so that it conducts inline along the feeder path
+        instead of spanning two nodes in parallel with a line segment.
         """
 
         previous_node = self._new_node()
-        
+
         self._connect_feeder(
             feeder,
             previous_node
@@ -140,26 +143,40 @@ class CIMTopologyBuilder:
                 next_node,
             )
 
-            # Assets mounted on the pole associated with
-            # this line segment are connected to the
-            # downstream electrical node.
+            # Assets mounted on the pole associated with this line segment.
+            # Switches are chained in series starting from the downstream
+            # node of the line; a transformer taps the final node of the
+            # chain. This keeps the switch inline (line -> switch -> line)
+            # rather than parallel to the line.
+            current = next_node
+
             for pole in line.poles:
                 for asset in pole.mounted_assets:
 
                     if isinstance(asset, Switch):
+
+                        switch_node = self._new_node()
+
                         self._connect_switch(
                             asset,
-                            previous_node,
-                            next_node,
+                            current,
+                            switch_node,
                         )
+
+                        # Always advance to the downstream node. OPEN switches
+                        # isolate that node because their terminals occupy
+                        # different connectivity nodes; CLOSED switches conduct
+                        # by the same topology but remain explicitly series.
+                        current = switch_node
 
                     elif isinstance(asset, Transformer):
+
                         self._connect_transformer(
                             asset,
-                            next_node,
+                            current,
                         )
 
-            previous_node = next_node
+            previous_node = current
     
     def _connect_feeder(
         self,
@@ -200,22 +217,6 @@ class CIMTopologyBuilder:
             to_node,
         )
 
-    # def _connect_switch(
-    #     self,
-    #     switch: Switch,
-    #     node: ConnectivityNode,
-    # ):
-    #     """
-    #     Connect a switch to the electrical node on which
-    #     it is mounted.
-    #     """
-
-    #     terminal = self._new_terminal(switch.id)
-
-    #     self.topology.connect(
-    #         terminal,
-    #         node,
-    #     )
     def _connect_switch(
         self,
         switch: Switch,
@@ -225,21 +226,15 @@ class CIMTopologyBuilder:
         """
         Connect a switch between two electrical connectivity nodes.
 
-        A switch is a conducting equipment with two terminals.
+        A switch is series equipment with one terminal on each side.  The
+        switch status separately records whether the device conducts.
         """
 
         from_terminal = self._new_terminal(switch.id)
         to_terminal = self._new_terminal(switch.id)
 
-        self.topology.connect(
-            from_terminal,
-            from_node,
-        )
-
-        self.topology.connect(
-            to_terminal,
-            to_node,
-        )
+        self.topology.connect(from_terminal, from_node)
+        self.topology.connect(to_terminal, to_node)
 
     def _connect_transformer(
         self,
@@ -302,4 +297,3 @@ class CIMTopologyBuilder:
             terminal,
             node,
         )
-        

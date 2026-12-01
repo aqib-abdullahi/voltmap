@@ -23,18 +23,20 @@ from .network import Network
 class TopologyGenerator:
 
     def __init__(self, config=None):
-        self.config = GeneratorConfig()
+        self.config = config if config is not None else GeneratorConfig()
         self.ids = IDGenerator()
-        # self.substations = []
-        # self.feeders = []
-        # self.line_segments = []
-        # self.poles = []
-        # self.switches = []
-        # self.transformers = []
-        # self.customers = []
         self.network = Network()
-    
+        self._switch_counter = 0
+        self._rng = random.Random(self.config.random_seed)
+
     def generate(self):
+        # A generator instance is reusable and every run starts from the same
+        # seed and counter state.
+        self.ids.reset()
+        self.network = Network()
+        self._switch_counter = 0
+        self._rng.seed(self.config.random_seed)
+
         for _ in range(self.config.num_substations):
             self._create_substation()
 
@@ -68,7 +70,7 @@ class TopologyGenerator:
             self._create_line_segment(feeder, segment_index + 1)
 
     def _create_line_segment(self, feeder, segment_index):
-        length = random.randint(
+        length = self._rng.randint(
             rules.MIN_LINE_LENGTH,
             rules.MAX_LINE_LENGTH
         )
@@ -108,11 +110,17 @@ class TopologyGenerator:
             self._create_transformer(pole)
 
     def _create_switch(self, pole):
+        self._switch_counter += 1
+
+        # Every 3rd switch is OPEN to model a sectionalized / partially
+        # de-energized feeder for research evaluation.
+        status = "OPEN" if self._switch_counter % 3 == 0 else "CLOSED"
+
         switch = Switch(
             id=self.ids.next("SW"),
             name="Load Break Switch",
             switch_type="Load Break Switch",
-            status="CLOSED",
+            status=status,
             normally_closed=True,
             voltage_kV=(self.config.feeder_voltage_kv),
             mounted_on=pole
@@ -134,7 +142,7 @@ class TopologyGenerator:
         pole.mounted_assets.append(transformer)
         self.network.transformers.append(transformer)
 
-        count = random.randint(
+        count = self._rng.randint(
             rules.MIN_CUSTOMERS,
             rules.MAX_CUSTOMERS
         )
@@ -142,9 +150,9 @@ class TopologyGenerator:
             self._create_customer(transformer)
 
     def _create_customer(self, transformer):
-        customer_type = random.choice(list(rules.CUSTOMER_LOADS.keys()))
+        customer_type = self._rng.choice(list(rules.CUSTOMER_LOADS.keys()))
         low, high = rules.CUSTOMER_LOADS[customer_type]
-        load = round(random.uniform(low, high), 2)
+        load = round(self._rng.uniform(low, high), 2)
         customer = Customer(
             id=self.ids.next("C", width=4),
             name="Customer",

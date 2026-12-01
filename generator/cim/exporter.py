@@ -9,6 +9,16 @@ from pathlib import Path
 
 from .mapping import cim_name
 from .topology import CIMTopologyBuilder
+from generator.models import (
+    Asset,
+    Substation,
+    Feeder,
+    LineSegment,
+    Pole,
+    Switch,
+    Transformer,
+    Customer,
+)
 
 
 class CIMCypherExporter:
@@ -42,6 +52,7 @@ class CIMCypherExporter:
         self._export_asset_relationships()
         self._export_terminal_relationships()
         self._export_connectivity_relationships()
+        self.lines.extend(self._export_visual_connections())
 
         Path(output_file).write_text(
             "\n".join(self.lines),
@@ -408,3 +419,110 @@ class CIMCypherExporter:
                     return asset
 
         return None
+    
+    def _export_visual_connections(self):
+        """
+        Export a derived component-level electrical graph.
+
+        This graph is intended for visualization and traversal in Neo4j.
+        The underlying CIM Terminal/ConnectivityNode topology is preserved.
+
+        Components are wired into clean series paths through shared
+        connectivity nodes. A switch is treated as a series (sectionalizing)
+        device: line -> switch -> line, rather than a hub connected in
+        parallel to every line at a node. A switch is never linked directly
+        to a transformer, which avoids the web/triangle effect in the
+        derived visualization.
+
+        Multi-terminal/shared-load structures are handled explicitly so that
+        customers do not become directly connected to one another.
+        """
+
+        lines = []
+        seen_pairs = set()
+
+        # Switches that are OPEN do not conduct; do not bridge through them
+        # in the derived component-level graph so the path is correctly broken.
+        open_switch_ids = {
+            s.id for s in self.network.switches if s.status == "OPEN"
+        }
+
+        def add_edge(source_id, target_id):
+            key = tuple(sorted((source_id, target_id)))
+            if key in seen_pairs:
+                return
+            seen_pairs.add(key)
+            lines.append(self._visual_relationship(source_id, target_id))
+
+        for node in self.topology.connectivity_nodes:
+            assets = {}
+
+            for terminal in node.terminals:
+                asset = self._find_asset(terminal.equipment_id)
+
+                if asset is not None:
+                    assets[asset.id] = asset
+
+            if len(assets) < 2:
+                continue
+
+            # Separate the equipment by electrical role.
+            lines_at_node = [
+                asset for asset in assets.values()
+                if isinstance(asset, LineSegment)
+            ]
+
+            switches_at_node = [
+                asset for asset in assets.values()
+                if isinstance(asset, Switch)
+                and asset.id not in open_switch_ids
+            ]
+
+            transformers_at_node = [
+                asset for asset in assets.values()
+                if isinstance(asset, Transformer)
+            ]
+
+            customers_at_node = [
+                asset for asset in assets.values()
+                if isinstance(asset, Customer)
+            ]
+
+            # 1. Line to Switch
+            # Series through a sectionalizing switch.
+            for switch in switches_at_node:
+                for line in lines_at_node:
+                    add_edge(line.id, switch.id)
+
+            # 2. Line to Transformer
+            # A transformer taps the line at a shared node.
+            for transformer in transformers_at_node:
+                for line in lines_at_node:
+                    add_edge(line.id, transformer.id)
+
+            # 3. Line to Line
+            # Direct line-to-line continuity only when there is no switch
+            # or transformer at the connectivity node, so the path stays
+            # a clean series chain instead of a mesh.
+            if not switches_at_node and not transformers_at_node:
+                for i, line_a in enumerate(lines_at_node):
+                    for line_b in lines_at_node[i + 1:]:
+                        add_edge(line_a.id, line_b.id)
+
+            # 4. Transformer <-> Customer
+            for transformer in transformers_at_node:
+                for customer in customers_at_node:
+                    add_edge(transformer.id, customer.id)
+
+        return lines
+    
+    def _visual_relationship(self, source_id, target_id):
+        """
+        Generate a direct component-to-component electrical relationship.
+        """
+
+        return (
+            f'MATCH (a {{id: "{source_id}"}}), '
+            f'(b {{id: "{target_id}"}}) '
+            f'CREATE (a)-[:ELECTRICALLY_CONNECTED]->(b);'
+        )
